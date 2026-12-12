@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
+            ext: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: windows-x86_64
+            ext: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: macos-arm64
+            ext: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: macos-x86_64
+            ext: tar.gz
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package bundle (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/vnpack-studio/cs2
+          cp target/${{ matrix.target }}/release/vnpack-studio dist/vnpack-studio/
+          cp *.py VNPACK.md README.md dist/vnpack-studio/
+          cp cs2/*.py dist/vnpack-studio/cs2/
+          tar -C dist -czf vnpack-studio-${{ github.ref_name }}-${{ matrix.asset }}.tar.gz vnpack-studio
+
+      - name: Package bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/vnpack-studio/cs2 | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/vnpack-studio.exe dist/vnpack-studio/
+          Copy-Item *.py, VNPACK.md, README.md dist/vnpack-studio/
+          Copy-Item cs2/*.py dist/vnpack-studio/cs2/
+          Compress-Archive -Path dist/vnpack-studio -DestinationPath vnpack-studio-${{ github.ref_name }}-${{ matrix.asset }}.zip
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: vnpack-studio-${{ github.ref_name }}-${{ matrix.asset }}.${{ matrix.ext }}
